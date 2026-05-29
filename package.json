@@ -1,0 +1,33 @@
+{
+  "name": "mcp-client",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "type": "module",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Sseik/mcp-client.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/Sseik/mcp-client/issues"
+  },
+  "homepage": "https://github.com/Sseik/mcp-client#readme",
+  "dependencies": {
+    "@ai-sdk/openai": "^3.0.66",
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "ai": "^6.0.191",
+    "dotenv": "^17.4.2",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.1",
+    "tsx": "^4.22.3",
+    "typescript": "^6.0.3"
+  }
+}

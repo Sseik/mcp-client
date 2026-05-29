@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "react-ast": {
+      "command": "node",
+      "args": ["/path/to/your/react-ast-mcp/dist/index.js"]
+    }
+  }
+}
