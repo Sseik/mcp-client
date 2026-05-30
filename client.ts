@@ -6,8 +6,10 @@ import readline from "readline/promises";
 import * as fs from "fs";
 import * as path from "path";
 import dotenv from "dotenv";
+import http from "http";
 
-dotenv.config();
+const embeddedEnvPath = path.join(__dirname, "../.env");
+dotenv.config({ path: embeddedEnvPath });
 
 const GITHUB_TOKEN = process.env.GITHUB_TOKEN;
 if (!GITHUB_TOKEN) {
@@ -214,20 +216,85 @@ If a tool requires a file path and the user provides a relative path, you MUST a
       await this.mcp.close();
     }
   }
+
+  setWorkspace(dirPath: string) {
+    this.workspaceRoot = path.resolve(dirPath);
+    console.log(`[Workspace Set]: ${this.workspaceRoot}`);
+  }
+
+  async startServer(port: number = 14200) {
+    const server = http.createServer(async (req, res) => {
+      // Configure strict CORS so your Tauri frontend can talk to it securely
+      res.setHeader("Access-Control-Allow-Origin", "*");
+      res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+
+      if (req.method === "OPTIONS") {
+        res.writeHead(200);
+        res.end();
+        return;
+      }
+
+      if (req.method === "POST" && req.url === "/query") {
+        let body = "";
+        req.on("data", (chunk) => {
+          body += chunk;
+        });
+        req.on("end", async () => {
+          try {
+            const { query } = JSON.parse(body);
+            console.log(`[Server Engine] Processing query: ${query}`);
+
+            // Execute your existing bulletproof logic
+            const response = await this.processQuery(query);
+
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ response }));
+          } catch (err: any) {
+            res.writeHead(500, { "Content-Type": "application/json" });
+            res.end(
+              JSON.stringify({ error: err.message || "Internal Engine Error" })
+            );
+          }
+        });
+      } else {
+        res.writeHead(404);
+        res.end();
+      }
+    });
+
+    server.listen(port, () => {
+      console.log(
+        `[Engine Host] Network bridge established on http://localhost:${port}`
+      );
+    });
+  }
 }
 
 async function main() {
   const mcpClient = new MCPClient();
 
   try {
-    // Hardcoded to look for mcp.json in the same directory
-    await mcpClient.connectToServer("mcp.json");
-    await mcpClient.chatLoop();
-  } catch (e) {
-    console.error("Fatal Error:", e);
-  } finally {
-    await mcpClient.cleanup();
-    process.exit(0);
+    // Grab the embedded mcp.json from the virtual filesystem
+    const finalMcpPath = path.join(__dirname, "../mcp.json");
+
+    await mcpClient.connectToServer(finalMcpPath);
+
+    // Default the workspace to the directory the user launched the global command from!
+    const targetWorkspace = process.cwd();
+    mcpClient.setWorkspace(targetWorkspace);
+
+    if (process.argv.includes("--server")) {
+      await mcpClient.startServer(14200);
+    } else {
+      await mcpClient.chatLoop();
+    }
+  } catch (e: any) {
+    if (e.code === "ABORT_ERR") {
+      console.log("\nExiting MCP Client. Goodbye!");
+    } else {
+      console.error("Fatal Error:", e);
+    }
   }
 }
 

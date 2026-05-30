@@ -5,7 +5,15 @@
   "main": "index.js",
   "type": "module",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "build:ui": "tsc --outDir dist && npx esbuild dist/client.js --bundle --platform=node --target=node18 --format=cjs --external:readline/promises --outfile=dist/client.bundle.cjs && pkg dist/client.bundle.cjs -t node18-linux-x64 -o frontend/src-tauri/binaries/mcp-engine-x86_64-unknown-linux-gnu",
+    "start": "tsx client.ts"
+  },
+  "pkg": {
+    "assets": [
+      ".env",
+      "mcp.json"
+    ]
   },
   "repository": {
     "type": "git",
@@ -27,7 +35,9 @@
   },
   "devDependencies": {
     "@types/node": "^25.9.1",
+    "pkg": "^5.8.1",
     "tsx": "^4.22.3",
-    "typescript": "^6.0.3"
+    "typescript": "^6.0.3",
+    "esbuild": "^0.18.17"
   }
 }
