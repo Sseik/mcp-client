@@ -109,7 +109,11 @@ class MCPClient {
         // We inject the workspace context directly into the system prompt!
         system: `You are an expert React architect connected to a local MCP server. 
 Current User Workspace Root: ${this.workspaceRoot || "Not specified"}.
-If a tool requires a file path and the user provides a relative path, you MUST append it to the workspace root or pass it exactly as the user wrote it if you suspect the client handles resolution. Always summarize tool results clearly.`,
+
+CRITICAL INSTRUCTIONS:
+1. NO HESITATION: If the user provides a filename or relative path, DO NOT ask for confirmation. Immediately combine it with the Workspace Root and execute your tools.
+2. If you generate a component tree or diagram, you MUST wrap the syntax in standard markdown code blocks using the \`\`\`mermaid language tag so the UI can parse it.
+3. Always summarize tool results clearly and concisely.`,
         messages: this.conversationHistory as any,
         tools: this.dynamicTools
       } as any);
@@ -232,6 +236,27 @@ If a tool requires a file path and the user provides a relative path, you MUST a
       if (req.method === "OPTIONS") {
         res.writeHead(200);
         res.end();
+        return;
+      }
+
+      if (req.method === "POST" && req.url === "/workspace") {
+        let body = "";
+        req.on("data", (chunk) => {
+          body += chunk;
+        });
+        req.on("end", () => {
+          try {
+            const { path } = JSON.parse(body);
+            this.setWorkspace(path); // Update the internal class property
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(
+              JSON.stringify({ success: true, workspace: this.workspaceRoot })
+            );
+          } catch (err: any) {
+            res.writeHead(500, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: err.message }));
+          }
+        });
         return;
       }
 

@@ -1,8 +1,39 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Command } from "@tauri-apps/plugin-shell";
+import { open } from "@tauri-apps/plugin-dialog";
+import mermaid from "mermaid";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import "./App.css";
+
+const MermaidGraph = ({ chart }: { chart: string }) => {
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    // Force dark mode so it matches your awesome UI
+    mermaid.initialize({ startOnLoad: false, theme: "dark" });
+
+    if (ref.current && chart) {
+      // Generate a random ID so multiple graphs don't conflict
+      const id = `mermaid-${Math.random().toString(36).substr(2, 9)}`;
+      mermaid
+        .render(id, chart)
+        .then(({ svg }) => {
+          if (ref.current) ref.current.innerHTML = svg;
+        })
+        .catch((err) => {
+          console.error("Mermaid syntax error:", err);
+        });
+    }
+  }, [chart]);
+
+  return (
+    <div
+      ref={ref}
+      style={{ display: "flex", justifyContent: "center", margin: "20px 0" }}
+    />
+  );
+};
 
 function App() {
   const [output, setOutput] = useState<string[]>([]);
@@ -68,6 +99,36 @@ function App() {
     };
   }, []);
 
+  const handleSelectWorkspace = async () => {
+    try {
+      // Open the native OS folder picker
+      const selectedPath = await open({
+        directory: true,
+        multiple: false,
+        title: "Select React Project Workspace"
+      });
+
+      if (selectedPath && typeof selectedPath === "string") {
+        // Tell the background engine to update its root path
+        await fetch("http://localhost:14200/workspace", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: selectedPath })
+        });
+
+        setOutput((prev) => [
+          ...prev,
+          `[System]: Workspace firmly set to ${selectedPath}`
+        ]);
+      }
+    } catch (err) {
+      setOutput((prev) => [
+        ...prev,
+        `[System Error]: Failed to set workspace.`
+      ]);
+    }
+  };
+
   const handleSend = async () => {
     if (!query.trim() || isThinking) return;
 
@@ -114,7 +175,30 @@ function App() {
         color: "#e0e0e0"
       }}
     >
-      <h2>React AST Explorer</h2>
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          marginBottom: "15px"
+        }}
+      >
+        <h2 style={{ margin: 0 }}>React AST Explorer</h2>
+        <button
+          onClick={handleSelectWorkspace}
+          style={{
+            padding: "8px 16px",
+            backgroundColor: "#4caf50",
+            color: "white",
+            border: "none",
+            borderRadius: "4px",
+            cursor: "pointer",
+            fontWeight: "bold"
+          }}
+        >
+          📁 Select Workspace
+        </button>
+      </div>
 
       {/* The "Terminal" Output Window */}
       <div
@@ -162,7 +246,41 @@ function App() {
                 fontFamily: "sans-serif" // LLM responses look better in sans-serif
               }}
             >
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{line}</ReactMarkdown>
+              <ReactMarkdown
+                remarkPlugins={[remarkGfm]}
+                components={{
+                  code(props) {
+                    const { children, className, node, ...rest } = props;
+                    const match = /language-(\w+)/.exec(className || "");
+
+                    // If the LLM tagged it as ```mermaid, render the graph!
+                    if (match && match[1] === "mermaid") {
+                      return (
+                        <MermaidGraph
+                          chart={String(children).replace(/\n$/, "")}
+                        />
+                      );
+                    }
+
+                    // Otherwise, render a normal code snippet
+                    return (
+                      <code
+                        {...rest}
+                        className={className}
+                        style={{
+                          backgroundColor: "#111",
+                          padding: "2px 4px",
+                          borderRadius: "4px"
+                        }}
+                      >
+                        {children}
+                      </code>
+                    );
+                  }
+                }}
+              >
+                {line}
+              </ReactMarkdown>
             </div>
           );
         })}
