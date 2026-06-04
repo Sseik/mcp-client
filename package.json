@@ -31,13 +31,13 @@
     "@modelcontextprotocol/sdk": "^1.29.0",
     "ai": "^6.0.191",
     "dotenv": "^17.4.2",
-    "zod": "^4.4.3"
+    "zod": "^3.25.76"
   },
   "devDependencies": {
     "@types/node": "^25.9.1",
+    "esbuild": "^0.18.17",
     "pkg": "^5.8.1",
     "tsx": "^4.22.3",
-    "typescript": "^6.0.3",
-    "esbuild": "^0.18.17"
+    "typescript": "^6.0.3"
   }
 }

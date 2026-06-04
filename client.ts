@@ -2,6 +2,7 @@ import { generateText, tool, jsonSchema } from "ai";
 import { createOpenAI } from "@ai-sdk/openai";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { z } from "zod";
 import readline from "readline/promises";
 import * as fs from "fs";
 import * as path from "path";
@@ -87,6 +88,43 @@ class MCPClient {
 
         this.dynamicTools[t.name] = tool(toolConfig);
       }
+
+      this.dynamicTools["write_file"] = tool({
+        description:
+          "Overwrite a file in the user's workspace with new content. Use this to safely apply your proposed React code fixes.",
+        inputSchema: z.object({
+          filePath: z.string().describe("The relative path to the file."),
+          content: z
+            .string()
+            .describe(
+              "The complete, updated source code to write into the file."
+            )
+        }),
+        execute: async (args) => {
+          // TypeScript now perfectly infers args as: { filePath: string, content: string }
+          try {
+            console.log(
+              `\n[Agent executing local tool]: write_file on ${args.filePath}`
+            );
+
+            const absolutePath = path.resolve(
+              this.workspaceRoot,
+              args.filePath
+            );
+            if (!absolutePath.startsWith(path.resolve(this.workspaceRoot))) {
+              return "Security Error: Blocked attempt to write outside the active workspace.";
+            }
+
+            fs.writeFileSync(absolutePath, args.content, "utf-8");
+            return `Success: The file ${args.filePath} was overwritten with the updated code.`;
+          } catch (err: unknown) {
+            const errorMessage =
+              err instanceof Error ? err.message : String(err);
+            return `Failed to write file: ${errorMessage}`;
+          }
+        }
+      });
+
       console.log(`Connected to MCP server. Loaded ${tools.length} tools.`);
     } catch (e) {
       console.error("Failed to connect to MCP server: ", e);
