@@ -22,17 +22,13 @@ const github = createOpenAI({
   apiKey: GITHUB_TOKEN
 });
 
-// Inline type to avoid SDK version import issues
-type ChatMessage = {
-  role: "user" | "assistant" | "system";
-  content: string;
-};
-
 class MCPClient {
   private mcp: Client;
   private transport: StdioClientTransport | null = null;
   private dynamicTools: Record<string, any> = {};
-  private conversationHistory: ChatMessage[] = [];
+
+  // CHANGED: Use any[] so it can cleanly accept the SDK's native ToolMessages
+  private conversationHistory: any[] = [];
   private workspaceRoot: string = "";
 
   constructor() {
@@ -44,184 +40,231 @@ class MCPClient {
 
   async connectToServer(configPath: string) {
     try {
-      // 1. Read and parse mcp.json
       const configRaw = fs.readFileSync(path.resolve(configPath), "utf-8");
       const config = JSON.parse(configRaw);
-
-      // We assume you want to connect to the "react-ast" server defined in the JSON
       const serverConfig = config.mcpServers["react-ast"];
 
       if (!serverConfig) {
         throw new Error("Could not find 'react-ast' configuration in mcp.json");
       }
 
-      // 2. Setup transport using the JSON config
       this.transport = new StdioClientTransport({
         command: serverConfig.command,
         args: serverConfig.args
       });
 
       await this.mcp.connect(this.transport);
-
-      // 3. Fetch and map tools dynamically
-      // 3. Fetch and map tools dynamically
       const { tools } = await this.mcp.listTools();
 
+      // --- REMOTE MCP TOOLS ---
       for (const t of tools) {
-        // Isolate the config and cast to any to stop TS from inferring <never, never>
         const toolConfig: any = {
           description: t.description,
           inputSchema: jsonSchema(t.inputSchema as any),
           execute: async (args: any) => {
-            console.log(`\n[Agent executing tool]: ${t.name}`);
+            console.log(`\n[Agent executing remote tool]: ${t.name}`);
+
+            if (
+              args.filePath &&
+              !path.isAbsolute(args.filePath) &&
+              this.workspaceRoot
+            ) {
+              args.filePath = path.join(this.workspaceRoot, args.filePath);
+            } else if (
+              args.path &&
+              !path.isAbsolute(args.path) &&
+              this.workspaceRoot
+            ) {
+              args.path = path.join(this.workspaceRoot, args.path);
+            }
+
             const result = await this.mcp.callTool({
               name: t.name,
               arguments: args
             });
 
-            // Flatten the MCP content array into a simple string for the LLM
             return (result as any).content
               .map((c: any) => (c.type === "text" ? c.text : JSON.stringify(c)))
               .join("\n");
           }
         };
-
         this.dynamicTools[t.name] = tool(toolConfig);
       }
 
-      this.dynamicTools["write_file"] = tool({
+      // --- LOCAL TOOL: READ FILE ---
+      this.dynamicTools["read_file"] = tool({
         description:
-          "Overwrite a file in the user's workspace with new content. Use this to safely apply your proposed React code fixes.",
+          "Read the exact, raw text contents of a file. ALWAYS use this before using write_file.",
         inputSchema: z.object({
-          filePath: z.string().describe("The relative path to the file."),
-          content: z
+          filePath: z
             .string()
-            .describe(
-              "The complete, updated source code to write into the file."
-            )
+            .describe("The relative path of the file to read.")
         }),
-        execute: async (args) => {
-          // TypeScript now perfectly infers args as: { filePath: string, content: string }
+        execute: async ({ filePath }) => {
           try {
             console.log(
-              `\n[Agent executing local tool]: write_file on ${args.filePath}`
+              `\n[Agent executing local tool]: read_file on ${filePath}`
             );
+            const absolutePath = path.resolve(this.workspaceRoot, filePath);
 
-            const absolutePath = path.resolve(
-              this.workspaceRoot,
-              args.filePath
-            );
             if (!absolutePath.startsWith(path.resolve(this.workspaceRoot))) {
-              return "Security Error: Blocked attempt to write outside the active workspace.";
+              return {
+                error:
+                  "Security Error: Blocked attempt to read outside the active workspace."
+              };
             }
-
-            fs.writeFileSync(absolutePath, args.content, "utf-8");
-            return `Success: The file ${args.filePath} was overwritten with the updated code.`;
+            if (!fs.existsSync(absolutePath)) {
+              return { error: `File '${filePath}' does not exist.` };
+            }
+            return fs.readFileSync(absolutePath, "utf-8");
           } catch (err: unknown) {
-            const errorMessage =
-              err instanceof Error ? err.message : String(err);
-            return `Failed to write file: ${errorMessage}`;
+            return {
+              error: `Failed to read file: ${err instanceof Error ? err.message : String(err)}`
+            };
           }
         }
       });
 
-      console.log(`Connected to MCP server. Loaded ${tools.length} tools.`);
+      // --- LOCAL TOOL: WRITE FILE ---
+      this.dynamicTools["write_file"] = tool({
+        description:
+          "Write or overwrite a file with new content inside the workspace.",
+        inputSchema: z.object({
+          filePath: z
+            .string()
+            .describe("The relative path of the file to write to."),
+          content: z
+            .string()
+            .describe("The full content to write into the file.")
+        }),
+        execute: async ({ filePath, content }) => {
+          try {
+            console.log(
+              `\n[Agent executing local tool]: write_file on ${filePath}`
+            );
+            const absolutePath = path.resolve(this.workspaceRoot, filePath);
+
+            if (!absolutePath.startsWith(path.resolve(this.workspaceRoot))) {
+              return "Security Error: Blocked attempt to write outside the active workspace.";
+            }
+
+            fs.writeFileSync(absolutePath, content, "utf-8");
+            return `Successfully wrote ${content.length} characters to ${filePath}.`;
+          } catch (err: unknown) {
+            return `Failed to write file: ${err instanceof Error ? err.message : String(err)}`;
+          }
+        }
+      });
+
+      // --- LOCAL TOOL: LIST DIRECTORY ---
+      this.dynamicTools["list_directory"] = tool({
+        description:
+          "List the files and folders inside a directory. Use this to explore the project structure.",
+        inputSchema: z.object({
+          dirPath: z
+            .string()
+            .describe(
+              "The path to the directory. ALWAYS pass '.' to list the root workspace directory."
+            )
+        }),
+        execute: async ({ dirPath }) => {
+          try {
+            console.log(
+              `\n[Agent executing local tool]: list_directory on ${dirPath}`
+            );
+            const absolutePath = path.resolve(this.workspaceRoot, dirPath);
+
+            if (!absolutePath.startsWith(path.resolve(this.workspaceRoot))) {
+              return {
+                error:
+                  "Security Error: Blocked attempt to read outside the active workspace."
+              };
+            }
+            if (!fs.existsSync(absolutePath)) {
+              return { error: `Directory '${dirPath}' does not exist.` };
+            }
+
+            const items = fs.readdirSync(absolutePath, { withFileTypes: true });
+            const filtered = items.filter(
+              (item) =>
+                !["node_modules", ".git", "dist", "build", ".next"].includes(
+                  item.name
+                )
+            );
+
+            const contents = filtered.map(
+              (item) => `${item.isDirectory() ? "📁" : "📄"} ${item.name}`
+            );
+
+            return {
+              directory: dirPath,
+              files: contents.length > 0 ? contents : ["(Empty directory)"]
+            };
+          } catch (err: unknown) {
+            return {
+              error: `Runtime error: ${err instanceof Error ? err.message : String(err)}`
+            };
+          }
+        }
+      });
+
+      console.log(
+        `Connected to MCP server. Loaded ${Object.keys(this.dynamicTools).length} tools.`
+      );
     } catch (e) {
       console.error("Failed to connect to MCP server: ", e);
       throw e;
     }
   }
 
-  async processQuery(query: string) {
-    this.conversationHistory.push({ role: "user", content: query } as any);
+  async processQuery(
+    query: string,
+    selectedModel: string = "gpt-4o-mini",
+    godMode: boolean = true
+  ) {
+    this.conversationHistory.push({ role: "user", content: query });
 
     let isDone = false;
     let loopCount = 0;
     let finalResponseText = "";
 
+    const activeTools = { ...this.dynamicTools };
+    if (!godMode) {
+      delete activeTools["write_file"];
+      console.log("[System]: God Mode disabled. Agent is in Read-Only mode.");
+    }
+
     while (!isDone && loopCount < 5) {
       loopCount++;
 
       const response = await generateText({
-        model: github.chat("gpt-4o"),
-        // We inject the workspace context directly into the system prompt!
+        model: github.chat(selectedModel),
         system: `You are an expert React architect connected to a local MCP server. 
 Current User Workspace Root: ${this.workspaceRoot || "Not specified"}.
 
 CRITICAL INSTRUCTIONS:
-1. NO HESITATION: If the user provides a filename or relative path, DO NOT ask for confirmation. Immediately combine it with the Workspace Root and execute your tools.
-2. If you generate a component tree or diagram, you MUST wrap the syntax in standard markdown code blocks using the \`\`\`mermaid language tag so the UI can parse it.
-3. Always summarize tool results clearly and concisely.`,
-        messages: this.conversationHistory as any,
-        tools: this.dynamicTools
-      } as any);
+1. NO HESITATION ON PATHS: If the user provides a filename, immediately combine it with the Workspace Root to locate the file.
+2. STRICT SEQUENCING (READ BEFORE WRITE): You must NEVER execute 'write_file' in the same step as an analysis or read tool. You must ALWAYS use 'read_file' or analyze the file first, wait for the results, and ONLY THEN use 'write_file' in a subsequent step.
+3. PRESERVE UNRELATED CODE: When using 'write_file', you must output the ENTIRE file contents, strictly preserving all unrelated imports, components, and logic exactly as they were. Do not hallucinate missing components.
+4. If you generate a component tree or diagram, you MUST wrap the syntax in standard markdown code blocks using the \`\`\`mermaid language tag.
+5. ANTI-LOOP DIRECTIVE: When you execute a tool and receive a successful response, summarize it and STOP. NEVER call the same tool twice in a row.`,
+        messages: this.conversationHistory,
+        tools: activeTools
+      });
+
+      // MAGIC FIX: Push the SDK's natively generated Assistant and Tool messages directly back into history.
+      // This includes the results of the tool executions perfectly mapped to their Tool IDs.
+      if (response.response.messages && response.response.messages.length > 0) {
+        this.conversationHistory.push(...response.response.messages);
+      }
 
       if (response.toolCalls && response.toolCalls.length > 0) {
-        console.log(`...executing ${response.toolCalls.length} tool(s)...`);
-
-        let memoryUpdate = `[System Memory Update]: Executed ${response.toolCalls.length} tool(s). Raw results:\n\n`;
-
-        for (const tc of response.toolCalls) {
-          let args = (tc as any).args || (tc as any).input || {};
-
-          // --- AUTOMATIC PATH RESOLUTION ---
-          // If the tool receives a path argument, intercept it and resolve it relative to the workspace
-          if (
-            args.filePath &&
-            !path.isAbsolute(args.filePath) &&
-            this.workspaceRoot
-          ) {
-            const originalPath = args.filePath;
-            args.filePath = path.join(this.workspaceRoot, originalPath);
-            console.log(
-              `[Path Interceptor]: Resolved relative path '${originalPath}' -> '${args.filePath}'`
-            );
-          } else if (
-            args.path &&
-            !path.isAbsolute(args.path) &&
-            this.workspaceRoot
-          ) {
-            args.path = path.join(this.workspaceRoot, args.path);
-          }
-
-          console.log(`[Executing]: ${tc.toolName}`);
-          try {
-            const mcpResult = await this.mcp.callTool({
-              name: tc.toolName,
-              arguments: args
-            });
-
-            let textOutput = "No readable content";
-            if (mcpResult && Array.isArray(mcpResult.content)) {
-              textOutput = mcpResult.content
-                .map((c: any) =>
-                  c.type === "text" ? c.text : JSON.stringify(c)
-                )
-                .join("\n");
-            }
-
-            memoryUpdate += `--- Tool: ${tc.toolName} ---\nResult:\n${textOutput}\n\n`;
-          } catch (error: any) {
-            memoryUpdate += `--- Tool: ${tc.toolName} ---\nError:\n${error.message || "Unknown error"}\n\n`;
-          }
-        }
-
-        this.conversationHistory.push({
-          role: "user",
-          content: memoryUpdate
-        } as any);
-
-        console.log(`...analyzing results...`);
+        console.log(`...executed ${response.toolCalls.length} tool(s)...`);
+        // We DO NOT manually execute the tools here anymore! The SDK already did it for us.
+        // We just loop around so the LLM can read the newly appended tool results.
       } else {
         isDone = true;
         finalResponseText = response.text || "";
-
-        if (finalResponseText) {
-          this.conversationHistory.push({
-            role: "assistant",
-            content: finalResponseText
-          } as any);
-        }
       }
     }
 
@@ -266,7 +309,6 @@ CRITICAL INSTRUCTIONS:
 
   async startServer(port: number = 14200) {
     const server = http.createServer(async (req, res) => {
-      // Configure strict CORS so your Tauri frontend can talk to it securely
       res.setHeader("Access-Control-Allow-Origin", "*");
       res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
       res.setHeader("Access-Control-Allow-Headers", "Content-Type");
@@ -285,7 +327,7 @@ CRITICAL INSTRUCTIONS:
         req.on("end", () => {
           try {
             const { path } = JSON.parse(body);
-            this.setWorkspace(path); // Update the internal class property
+            this.setWorkspace(path);
             res.writeHead(200, { "Content-Type": "application/json" });
             res.end(
               JSON.stringify({ success: true, workspace: this.workspaceRoot })
@@ -305,11 +347,17 @@ CRITICAL INSTRUCTIONS:
         });
         req.on("end", async () => {
           try {
-            const { query } = JSON.parse(body);
-            console.log(`[Server Engine] Processing query: ${query}`);
+            const {
+              query,
+              model = "gpt-4o-mini",
+              godMode = true
+            } = JSON.parse(body);
 
-            // Execute your existing bulletproof logic
-            const response = await this.processQuery(query);
+            console.log(
+              `[Server Engine] Processing query: ${query} (Model: ${model}, GodMode: ${godMode})`
+            );
+
+            const response = await this.processQuery(query, model, godMode);
 
             res.writeHead(200, { "Content-Type": "application/json" });
             res.end(JSON.stringify({ response }));
@@ -338,12 +386,9 @@ async function main() {
   const mcpClient = new MCPClient();
 
   try {
-    // Grab the embedded mcp.json from the virtual filesystem
     const finalMcpPath = path.join(__dirname, "../mcp.json");
-
     await mcpClient.connectToServer(finalMcpPath);
 
-    // Default the workspace to the directory the user launched the global command from!
     const targetWorkspace = process.cwd();
     mcpClient.setWorkspace(targetWorkspace);
 

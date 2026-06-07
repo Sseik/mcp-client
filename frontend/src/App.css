@@ -1,5 +1,78 @@
+:root {
+  --blue: #007bff;
+}
+
 * {
   box-sizing: border-box;
   padding: 0;
+  margin: 0;
+}
+
+ul,
+ol {
+  margin-left: 1.5rem;
+  margin-bottom: 1rem;
+
+  li {
+    line-height: 1.6;
+    margin-bottom: 0.5rem;
+  }
+}
+
+/* Container for the top controls */
+.settings-bar {
+  display: flex;
+  gap: 15px;
+  margin-bottom: 20px;
+  align-items: center;
+
+  button {
+    padding: 8px 16px;
+    background-color: var(--blue);
+    color: white;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    font-weight: bold;
+  }
+}
+
+/* The Select Dropdown */
+.model-select {
+  background-color: #242424;
+  color: #ffffff;
+  padding: 8px 12px;
+  border-radius: 6px;
+  border: 1px solid #444;
+  font-size: 14px;
+  cursor: pointer;
+  outline: none;
+  /* Crucial: Tells the OS to use the dark-mode native dropdown menu */
+  color-scheme: dark;
+}
+
+/* Target the dropdown options specifically */
+.model-select option {
+  background-color: #242424;
+  color: #ffffff;
+}
+
+/* The Checkbox Wrapper Label */
+.god-mode-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #e0e0e0;
+  cursor: pointer;
+  font-size: 14px;
+  user-select: none; /* Prevents text highlighting when clicking rapidly */
+}
+
+/* The Checkbox Box */
+.god-mode-checkbox {
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+  accent-color: var(--blue); /* Modern CSS to keep the custom blue checkmark */
   margin: 0;
 }

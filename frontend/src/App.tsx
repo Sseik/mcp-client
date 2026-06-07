@@ -36,9 +36,16 @@ const MermaidGraph = ({ chart }: { chart: string }) => {
 };
 
 function App() {
+  const [selectedModel, setSelectedModel] = useState("gpt-4o-mini");
+  const [godMode, setGodMode] = useState(true); // Toggles write_file permission
   const [output, setOutput] = useState<string[]>([]);
   const [query, setQuery] = useState("");
   const [isThinking, setIsThinking] = useState(false);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [output]);
 
   useEffect(() => {
     let isAlive = true;
@@ -129,38 +136,43 @@ function App() {
     }
   };
 
-  const handleSend = async () => {
-    if (!query.trim() || isThinking) return;
+const handleSend = async () => {
+  if (!query.trim() || isThinking) return;
 
-    const userMessage = query;
-    setQuery("");
-    setIsThinking(true);
-    setOutput((prev) => [...prev, `\n> ${userMessage}`]);
+  const userMessage = query;
+  setQuery("");
+  setIsThinking(true);
+  setOutput((prev) => [...prev, `\n> ${userMessage}`]);
 
-    try {
-      // Fire a clean network request directly into the sidecar
-      const response = await fetch("http://localhost:14200/query", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: userMessage })
-      });
+  try {
+    // Fire a clean network request directly into the sidecar
+    const response = await fetch("http://localhost:14200/query", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      // INJECT THE UI SETTINGS HERE
+      body: JSON.stringify({
+        query: userMessage,
+        model: selectedModel,
+        godMode: godMode
+      })
+    });
 
-      const data = await response.json();
+    const data = await response.json();
 
-      if (data.response) {
-        setOutput((prev) => [...prev, data.response]);
-      } else if (data.error) {
-        setOutput((prev) => [...prev, `[Engine Exception]: ${data.error}`]);
-      }
-    } catch (err) {
-      setOutput((prev) => [
-        ...prev,
-        `[Communication Link Failure]: Could not connect to sidecar server.`
-      ]);
-    } finally {
-      setIsThinking(false);
+    if (data.response) {
+      setOutput((prev) => [...prev, data.response]);
+    } else if (data.error) {
+      setOutput((prev) => [...prev, `[Engine Exception]: ${data.error}`]);
     }
-  };
+  } catch (err) {
+    setOutput((prev) => [
+      ...prev,
+      `[Communication Link Failure]: Could not connect to sidecar server.`
+    ]);
+  } finally {
+    setIsThinking(false);
+  }
+};
 
   return (
     <div
@@ -184,49 +196,68 @@ function App() {
         }}
       >
         <h2 style={{ margin: 0 }}>React AST Explorer</h2>
-        <button
-          onClick={handleSelectWorkspace}
-          style={{
-            padding: "8px 16px",
-            backgroundColor: "#4caf50",
-            color: "white",
-            border: "none",
-            borderRadius: "4px",
-            cursor: "pointer",
-            fontWeight: "bold"
-          }}
-        >
-          📁 Select Workspace
-        </button>
+        <div className="settings-bar">
+          <button onClick={handleSelectWorkspace}>📁 Select Workspace</button>
+
+          <select
+            className="model-select"
+            value={selectedModel}
+            onChange={(e) => setSelectedModel(e.target.value)}
+          >
+            <optgroup label="OpenAI">
+              <option value="gpt-4o-mini">GPT-4o Mini (Fast & Safe)</option>
+              <option value="gpt-4o">GPT-4o (Max Power)</option>
+            </optgroup>
+            <optgroup label="Anthropic">
+              <option value="claude-3-haiku-20240307">Claude 3 Haiku</option>
+              <option value="claude-3-5-sonnet-20240620">
+                Claude 3.5 Sonnet
+              </option>
+            </optgroup>
+          </select>
+
+          {/* The Tool Toggle (God Mode) */}
+          <label className="god-mode-label">
+            <input
+              className="god-mode-checkbox"
+              type="checkbox"
+              checked={godMode}
+              onChange={(e) => setGodMode(e.target.checked)}
+            />
+            Enable Write Tools
+          </label>
+        </div>
       </div>
 
       {/* The "Terminal" Output Window */}
       <div
         style={{
           flexGrow: 1,
-          backgroundColor: "#1e1e1e",
-          color: "#e0e0e0",
+          backgroundColor: "#121212",
           overflowY: "auto",
           padding: "15px",
           marginBottom: "15px",
           borderRadius: "8px",
-          boxShadow: "inset 0 0 10px rgba(0,0,0,0.5)"
+          display: "flex",
+          flexDirection: "column",
+          gap: "10px"
         }}
       >
         {output.map((line, i) => {
-          // Check if this is a system log or user input (which we want to keep plain)
-          const isSystemOrUser =
-            line.trim().startsWith("[") || line.trim().startsWith(">");
+          const isUser = line.trim().startsWith(">");
+          const isSystem = line.trim().startsWith("[");
 
-          if (isSystemOrUser) {
+          // 1. System Logs (Centered, small, gray)
+          if (isSystem) {
             return (
               <div
                 key={i}
                 style={{
-                  whiteSpace: "pre-wrap",
-                  marginBottom: "4px",
-                  color: "#888",
-                  fontFamily: "monospace"
+                  textAlign: "center",
+                  fontSize: "12px",
+                  color: "#666",
+                  fontFamily: "monospace",
+                  margin: "4px 0"
                 }}
               >
                 {line}
@@ -234,56 +265,86 @@ function App() {
             );
           }
 
-          // Otherwise, it's an LLM response! Render it as rich Markdown.
+          // 2. User Messages (Right-aligned, blue bubble)
+          if (isUser) {
+            return (
+              <div
+                key={i}
+                style={{ display: "flex", justifyContent: "flex-end" }}
+              >
+                <div
+                  style={{
+                    backgroundColor: "#007bff",
+                    color: "white",
+                    padding: "12px 16px",
+                    borderRadius: "16px 16px 0 16px",
+                    maxWidth: "75%",
+                    fontSize: "15px",
+                    boxShadow: "0 2px 5px rgba(0,0,0,0.2)"
+                  }}
+                >
+                  {line.substring(1).trim()}
+                </div>
+              </div>
+            );
+          }
+
+          // 3. AI Responses (Left-aligned, dark bubble, rich markdown)
           return (
             <div
               key={i}
-              style={{
-                marginBottom: "15px",
-                backgroundColor: "#2a2a2a",
-                padding: "15px",
-                borderRadius: "6px",
-                fontFamily: "sans-serif" // LLM responses look better in sans-serif
-              }}
+              style={{ display: "flex", justifyContent: "flex-start" }}
             >
-              <ReactMarkdown
-                remarkPlugins={[remarkGfm]}
-                components={{
-                  code(props) {
-                    const { children, className, node, ...rest } = props;
-                    const match = /language-(\w+)/.exec(className || "");
-
-                    // If the LLM tagged it as ```mermaid, render the graph!
-                    if (match && match[1] === "mermaid") {
-                      return (
-                        <MermaidGraph
-                          chart={String(children).replace(/\n$/, "")}
-                        />
-                      );
-                    }
-
-                    // Otherwise, render a normal code snippet
-                    return (
-                      <code
-                        {...rest}
-                        className={className}
-                        style={{
-                          backgroundColor: "#111",
-                          padding: "2px 4px",
-                          borderRadius: "4px"
-                        }}
-                      >
-                        {children}
-                      </code>
-                    );
-                  }
+              <div
+                style={{
+                  backgroundColor: "#1e1e1e",
+                  color: "#e0e0e0",
+                  padding: "15px",
+                  borderRadius: "16px 16px 16px 0",
+                  maxWidth: "85%",
+                  boxShadow: "0 2px 5px rgba(0,0,0,0.2)",
+                  border: "1px solid #333"
                 }}
               >
-                {line}
-              </ReactMarkdown>
+                <ReactMarkdown
+                  remarkPlugins={[remarkGfm]}
+                  components={{
+                    code(props) {
+                      const { children, className, node, ...rest } = props;
+                      const match = /language-(\w+)/.exec(className || "");
+                      if (match && match[1] === "mermaid") {
+                        return (
+                          <MermaidGraph
+                            chart={String(children).replace(/\n$/, "")}
+                          />
+                        );
+                      }
+                      return (
+                        <code
+                          {...rest}
+                          className={className}
+                          style={{
+                            backgroundColor: "#000",
+                            padding: "3px 6px",
+                            borderRadius: "4px",
+                            color: "#ff9d00",
+                            fontFamily: "monospace"
+                          }}
+                        >
+                          {children}
+                        </code>
+                      );
+                    }
+                  }}
+                >
+                  {line}
+                </ReactMarkdown>
+              </div>
             </div>
           );
         })}
+        {/* Invisible div to anchor the auto-scroll */}
+        <div ref={messagesEndRef} />
       </div>
 
       <div style={{ display: "flex", gap: "10px" }}>
