@@ -42,6 +42,8 @@ function App() {
   const [query, setQuery] = useState("");
   const [isThinking, setIsThinking] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const [isConfigured, setIsConfigured] = useState(true);
+  const [tokenInput, setTokenInput] = useState("");
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -89,6 +91,14 @@ function App() {
         }
 
         activeChild = child;
+
+        setTimeout(async () => {
+          try {
+            const res = await fetch("http://localhost:14200/status");
+            const data = await res.json();
+            setIsConfigured(data.hasToken);
+          } catch (e) {}
+        }, 2000);
       } catch (e) {
         if (!isAlive) return;
         setOutput((prev) => [...prev, `[Initialization Failure]: ${e}`]);
@@ -136,43 +146,107 @@ function App() {
     }
   };
 
-const handleSend = async () => {
-  if (!query.trim() || isThinking) return;
+  const handleSend = async () => {
+    if (!query.trim() || isThinking) return;
 
-  const userMessage = query;
-  setQuery("");
-  setIsThinking(true);
-  setOutput((prev) => [...prev, `\n> ${userMessage}`]);
+    const userMessage = query;
+    setQuery("");
+    setIsThinking(true);
+    setOutput((prev) => [...prev, `\n> ${userMessage}`]);
 
-  try {
-    // Fire a clean network request directly into the sidecar
-    const response = await fetch("http://localhost:14200/query", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      // INJECT THE UI SETTINGS HERE
-      body: JSON.stringify({
-        query: userMessage,
-        model: selectedModel,
-        godMode: godMode
-      })
-    });
+    try {
+      // Fire a clean network request directly into the sidecar
+      const response = await fetch("http://localhost:14200/query", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        // INJECT THE UI SETTINGS HERE
+        body: JSON.stringify({
+          query: userMessage,
+          model: selectedModel,
+          godMode: godMode
+        })
+      });
 
-    const data = await response.json();
+      const data = await response.json();
 
-    if (data.response) {
-      setOutput((prev) => [...prev, data.response]);
-    } else if (data.error) {
-      setOutput((prev) => [...prev, `[Engine Exception]: ${data.error}`]);
+      if (data.response) {
+        setOutput((prev) => [...prev, data.response]);
+      } else if (data.error) {
+        setOutput((prev) => [...prev, `[Engine Exception]: ${data.error}`]);
+      }
+    } catch (err) {
+      setOutput((prev) => [
+        ...prev,
+        `[Communication Link Failure]: Could not connect to sidecar server.`
+      ]);
+    } finally {
+      setIsThinking(false);
     }
-  } catch (err) {
-    setOutput((prev) => [
-      ...prev,
-      `[Communication Link Failure]: Could not connect to sidecar server.`
-    ]);
-  } finally {
-    setIsThinking(false);
+  };
+
+  if (!isConfigured) {
+    return (
+      <div style={{ padding: 40, textAlign: "center", color: "white" }}>
+        <h2>Welcome to React AST Explorer</h2>
+        <p>To power the AI, you need a free GitHub Personal Access Token.</p>
+        <ol
+          style={{
+            textAlign: "left",
+            display: "inline-block",
+            backgroundColor: "#1e1e1e",
+            padding: "20px 40px",
+            borderRadius: 8
+          }}
+        >
+          <li>
+            Go to{" "}
+            <a
+              href="https://github.com/settings/tokens"
+              target="_blank"
+              style={{ color: "#ff9d00" }}
+            >
+              github.com/settings/tokens
+            </a>
+          </li>
+          <li>
+            Click <b>Generate new token (classic)</b>
+          </li>
+          <li>
+            No special permissions are needed (leave all checkboxes blank).
+          </li>
+          <li>Copy the generated token and paste it below.</li>
+        </ol>
+        <div style={{ marginTop: 20 }}>
+          <input
+            type="password"
+            placeholder="ghp_..."
+            value={tokenInput}
+            onChange={(e) => setTokenInput(e.target.value)}
+            style={{ padding: 10, width: 300, borderRadius: 4, border: "none" }}
+          />
+          <button
+            onClick={async () => {
+              await fetch("http://localhost:14200/config", {
+                method: "POST",
+                body: JSON.stringify({ token: tokenInput })
+              });
+              setIsConfigured(true);
+            }}
+            style={{
+              padding: 10,
+              marginLeft: 10,
+              cursor: "pointer",
+              backgroundColor: "#ff9d00",
+              border: "none",
+              borderRadius: 4
+            }}
+          >
+            Save & Start
+          </button>
+        </div>
+      </div>
+    );
   }
-};
 
   return (
     <div
@@ -205,14 +279,29 @@ const handleSend = async () => {
             onChange={(e) => setSelectedModel(e.target.value)}
           >
             <optgroup label="OpenAI">
-              <option value="gpt-4o-mini">GPT-4o Mini (Fast & Safe)</option>
-              <option value="gpt-4o">GPT-4o (Max Power)</option>
+              <option value="gpt-5">GPT-5</option>
+              <option value="gpt-5-mini">GPT-5 Mini</option>
+              <option value="gpt-4o">GPT-4o</option>
+              <option value="gpt-4o-mini">GPT-4o Mini</option>
+              <option value="gpt-4.1-mini">GPT-4.1 Mini</option>
+              <option value="o4-mini">o4-mini</option>
             </optgroup>
-            <optgroup label="Anthropic">
-              <option value="claude-3-haiku-20240307">Claude 3 Haiku</option>
-              <option value="claude-3-5-sonnet-20240620">
-                Claude 3.5 Sonnet
+
+            <optgroup label="Meta">
+              <option value="Meta-Llama-3.1-405B-Instruct">
+                Llama 3.1 (405B)
               </option>
+              <option value="Llama-4-Scout-17B-16E-Instruct">
+                Llama 4 Scout (17B)
+              </option>
+            </optgroup>
+
+            <optgroup label="DeepSeek">
+              <option value="DeepSeek-V3-0324">DeepSeek V3</option>
+            </optgroup>
+
+            <optgroup label="Mistral">
+              <option value="Ministral-3B">Ministral 3B</option>
             </optgroup>
           </select>
 
@@ -328,7 +417,12 @@ const handleSend = async () => {
                             padding: "3px 6px",
                             borderRadius: "4px",
                             color: "#ff9d00",
-                            fontFamily: "monospace"
+                            fontFamily: "monospace",
+                            whiteSpace: "pre-wrap", 
+                            wordBreak: "break-word", 
+                            display: "inline-block", 
+                            maxWidth: "100%", 
+                            overflowX: "auto"
                           }}
                         >
                           {children}
@@ -347,7 +441,19 @@ const handleSend = async () => {
         <div ref={messagesEndRef} />
       </div>
 
-      <div style={{ display: "flex", gap: "10px" }}>
+      <div
+        style={{
+          display: "flex",
+          gap: "10px",
+          // Force the browser to paint this on a dedicated GPU layer
+          transform: "translateZ(0)",
+          willChange: "transform",
+          // Ensure the background is completely opaque to hide scrolling text
+          backgroundColor: "#121212",
+          zIndex: 10,
+          paddingTop: "5px"
+        }}
+      >
         <input
           value={query}
           disabled={isThinking}

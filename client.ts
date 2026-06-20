@@ -12,12 +12,12 @@ import http from "http";
 const embeddedEnvPath = path.join(__dirname, "../.env");
 dotenv.config({ path: embeddedEnvPath });
 
-const GITHUB_TOKEN = process.env.GITHUB_TOKEN;
+let GITHUB_TOKEN = process.env.GITHUB_TOKEN;
 if (!GITHUB_TOKEN) {
   throw new Error("GITHUB_TOKEN is not set in .env file");
 }
 
-const github = createOpenAI({
+let github = createOpenAI({
   baseURL: "https://models.inference.ai.azure.com",
   apiKey: GITHUB_TOKEN
 });
@@ -48,9 +48,60 @@ class MCPClient {
         throw new Error("Could not find 'react-ast' configuration in mcp.json");
       }
 
+      const getAstServerCommand = () => {
+        // Режим розробки (якщо сервер запущено через ts-node)
+        if (!process.pkg) {
+          return {
+            cmd: "node",
+            args: [path.join(__dirname, "../../react-ast-mcp/dist/index.js")]
+          };
+        }
+
+        // Production режим (спрацьовує всередині бінарника)
+        const platform = process.platform;
+        const exeDir = path.dirname(process.execPath);
+
+        // Tauri розміщує ресурси по-різному на Mac та Windows/Linux
+        const resourceDir =
+          platform === "darwin"
+            ? path.join(exeDir, "../Resources/ast-server")
+            : path.join(exeDir, "resources/ast-server");
+
+        if (!fs.existsSync(resourceDir)) {
+          throw new Error(
+            `AST Server resource directory not found at: ${resourceDir}`
+          );
+        }
+
+        // Динамічний пошук потрібного бінарника
+        const files = fs.readdirSync(resourceDir);
+        const binaryName = files.find((f) => {
+          if (platform === "win32") return f.includes("win");
+          if (platform === "darwin")
+            return process.arch === "arm64"
+              ? f.includes("macos-arm64")
+              : f.includes("macos-x64");
+          if (platform === "linux") return f.includes("linux");
+          return false;
+        });
+
+        if (!binaryName)
+          throw new Error(
+            "Could not find suitable AST Server binary for this OS."
+          );
+
+        const fullPath = path.join(resourceDir, binaryName);
+
+        // Надаємо права на виконання для Mac/Linux
+        if (platform !== "win32") fs.chmodSync(fullPath, 0o755);
+
+        return { cmd: fullPath, args: [] };
+      };
+
+      const serverInfo = getAstServerCommand();
       this.transport = new StdioClientTransport({
-        command: serverConfig.command,
-        args: serverConfig.args
+        command: serverInfo.cmd,
+        args: serverInfo.args
       });
 
       await this.mcp.connect(this.transport);
@@ -313,6 +364,27 @@ CRITICAL INSTRUCTIONS:
       res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
       res.setHeader("Access-Control-Allow-Headers", "Content-Type");
 
+      if (req.method === "GET" && req.url === "/status") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ hasToken: !!GITHUB_TOKEN }));
+        return;
+      }
+
+      if (req.method === "POST" && req.url === "/config") {
+        let body = "";
+        req.on("data", (chunk) => (body += chunk));
+        req.on("end", () => {
+          const { token } = JSON.parse(body);
+          GITHUB_TOKEN = token;
+          github = createOpenAI({
+            baseURL: "https://models.inference.ai.azure.com",
+            apiKey: GITHUB_TOKEN || ""
+          });
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ success: true }));
+        });
+        return;
+      }
       if (req.method === "OPTIONS") {
         res.writeHead(200);
         res.end();
